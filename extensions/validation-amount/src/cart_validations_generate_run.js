@@ -6,23 +6,14 @@ const GWP_CONDITIONS = [
   {
     currencyCode: "SGD",
     thresholdAmount: 150,
-    giftProductId: "gid://shopify/Product/9993633431866",
+    giftProductId: "gid://shopify/Product/9586465866042",
   },
   {
     currencyCode: "MYR",
-    thresholdAmount: 465,
-    giftProductId: "gid://shopify/Product/9993633431866",
+    thresholdAmount: 400,
+    giftProductId: "gid://shopify/Product/10143139397946",
   },
-  {
-    currencyCode: "SGD",
-    thresholdAmount: 200,
-    giftProductId: "gid://shopify/Product/9948721316154",
-  },
-  {
-    currencyCode: "MYR",
-    thresholdAmount: 620,
-    giftProductId: "gid://shopify/Product/9948721316154",
-  },
+ 
 ];
 
 const ERROR_MESSAGE =
