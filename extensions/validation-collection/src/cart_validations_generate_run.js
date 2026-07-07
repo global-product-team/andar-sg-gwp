@@ -10,21 +10,29 @@
 const EGIFT_PRODUCT_ID = "gid://shopify/Product/9726266376506";
 
 const GWP_CONDITIONS = [
-  { //men
-    currencyCode: "SGD",
-    thresholdAmount: 80,
-    collectionId: "gid://shopify/Collection/499615138106",
-    collectionOnly: false,
-    collectionQuantity: 1,
-    giftProductId: "gid://shopify/Product/10143139397946",
+  { //women bottom
+    // currencyCode: "SGD",
+    // thresholdAmount: 300,
+    collectionId: "gid://shopify/Collection/447626903866",
+    // collectionOnly: false,
+    collectionQuantity: 2,
+    giftProductId: "gid://shopify/Product/10047674646842",
   },    
   {//women bottom
-    currencyCode: "MYR",
-    thresholdAmount: 400,
+    // currencyCode: "SGD",
+    // thresholdAmount: 300,
     collectionId: "gid://shopify/Collection/447626903866",
-    collectionOnly: false,
-    collectionQuantity: 2,
+    // collectionOnly: true,
+    collectionQuantity: 3,
     giftProductId: "gid://shopify/Product/10143139397946",
+  },
+  {//women top
+    // currencyCode: "MYR",
+    // thresholdAmount: 900,
+    collectionId: "gid://shopify/Collection/447713902906",
+    // collectionOnly: false,
+    collectionQuantity: 4,
+    giftProductId: "gid://shopify/Product/9586465866042",
   },
 ];
 
@@ -40,15 +48,15 @@ export function cartValidationsGenerateRun(input) {
     return { operations: [{ validationAdd: { errors: [] } }] };
   }
 
-  // 테스트 고객만 validation 동작
-  const tagResults = input?.cart?.buyerIdentity?.customer?.hasTags ?? [];
-  const isTestCustomer = tagResults.some(
-    (tag) => tag?.tag === "gwp-test" && tag?.hasTag === true
-  );
+  // // 테스트 고객만 validation 동작
+  // const tagResults = input?.cart?.buyerIdentity?.customer?.hasTags ?? [];
+  // const isTestCustomer = tagResults.some(
+  //   (tag) => tag?.tag === "gwp-test" && tag?.hasTag === true
+  // );
 
-  if (!isTestCustomer) {
-    return { operations: [{ validationAdd: { errors: [] } }] };
-  }
+  // if (!isTestCustomer) {
+  //   return { operations: [{ validationAdd: { errors: [] } }] };
+  // }
 
   // ── 메타오브젝트에서 conditionTypes, 캠페인 기간 읽기 ────────
 
@@ -74,11 +82,16 @@ export function cartValidationsGenerateRun(input) {
 
   const currencyCode = input?.cart?.cost?.totalAmount?.currencyCode;
   const cartLines = input?.cart?.lines ?? [];
-  const totalAmount = cartLines.reduce((sum, line) => {
+  const cartTotalAmount = Number(input?.cart?.cost?.totalAmount?.amount || 0);
+
+  const eGiftAmount = cartLines.reduce((sum, line) => {
     if (line?.merchandise?.__typename !== "ProductVariant") return sum;
-    if (line?.merchandise?.product?.id === EGIFT_PRODUCT_ID) return sum; // E-Gift 제외
+    if (line?.merchandise?.product?.id !== EGIFT_PRODUCT_ID) return sum;
+
     return sum + Number(line?.cost?.totalAmount?.amount || 0);
   }, 0);
+
+  const totalAmount = cartTotalAmount - eGiftAmount;
 
   // ── eligible condition 찾기 ──────────────────────────────
 
@@ -108,33 +121,33 @@ export function cartValidationsGenerateRun(input) {
       if (!conditionTypes.includes("collection")) return true;
       if (!condition.collectionId) return false;
 
+      const collectionLines = cartLines.filter((line) => {
+        if (line?.merchandise?.__typename !== "ProductVariant") return false;
+        if (line?.merchandise?.product?.id === EGIFT_PRODUCT_ID) return false;
+
+        const inCollections = line?.merchandise?.product?.inCollections || [];
+        return inCollections.some(
+          (c) => c.collectionId === condition.collectionId && c.isMember === true
+        );
+      });
+
+      const collectionQty = collectionLines.reduce((sum, line) => {
+        return sum + Number(line.quantity || 0);
+      }, 0);
+
+      if (collectionQty < (condition.collectionQuantity || 1)) {
+        return false;
+      }
+
       if (condition.collectionOnly) {
-        // ── collectionOnly: 컬렉션 상품 금액 합계로 threshold 체크 ──
-        const collectionAmount = cartLines.reduce((sum, line) => {
-          if (line?.merchandise?.__typename !== "ProductVariant") return sum;
-          if (line?.merchandise?.product?.id === EGIFT_PRODUCT_ID) return sum; // E-Gift 제외
-          const inCollections = line?.merchandise?.product?.inCollections || [];
-          const isMember = inCollections.some(
-            (c) => c.collectionId === condition.collectionId && c.isMember === true
-          );
-          if (!isMember) return sum;
+        const collectionAmount = collectionLines.reduce((sum, line) => {
           return sum + Number(line?.cost?.totalAmount?.amount || 0);
         }, 0);
 
         return collectionAmount >= (condition.thresholdAmount || 0);
       }
 
-      // 기존 로직: 수량 체크
-      const collectionQty = cartLines.reduce((sum, line) => {
-        if (line?.merchandise?.__typename !== "ProductVariant") return sum;
-        const inCollections = line?.merchandise?.product?.inCollections || [];
-        const isMember = inCollections.some(
-          (c) => c.collectionId === condition.collectionId && c.isMember === true
-        );
-        return isMember ? sum + Number(line.quantity || 0) : sum;
-      }, 0);
-
-      return collectionQty >= (condition.collectionQuantity || 1);
+      return true;
     })();
 
     return collectionOk; // ← amountOk는 위에서 이미 처리했으므로

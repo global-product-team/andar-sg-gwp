@@ -20,6 +20,8 @@ function DebugExtension() {
 
   const [gwp, setGwp] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [productsWithCollections, setProductsWithCollections] = useState([]);
+  const [collectionsLoading, setCollectionsLoading] = useState(false);
 
   const totalAmount = Number(total?.amount ?? 0);
   const currencyCode = total?.currencyCode;
@@ -28,7 +30,59 @@ function DebugExtension() {
     fetchGwp();
   }, []);
 
+  const productIds = useMemo(() => {
+    return [
+      ...new Set(
+        cartLines
+          .map((line) => line?.merchandise?.product?.id)
+          .filter(Boolean)
+      ),
+    ];
+  }, [cartLines]);
 
+  async function fetchProductCollections(ids) {
+    setCollectionsLoading(true);
+
+    const query = `
+      query getProductCollections($ids: [ID!]!) {
+        nodes(ids: $ids) {
+          ... on Product {
+            id
+            title
+            collections(first: 50) {
+              nodes { id handle title }
+            }
+          }
+        }
+      }
+    `;
+
+    try {
+      const result = await shopify.query(query, {
+        variables: { ids },
+      });
+
+      if (result?.errors?.length) {
+        throw new Error(result.errors.map((e) => e.message).join(" / "));
+      }
+
+      setProductsWithCollections(result?.data?.nodes?.filter(Boolean) || []);
+    } catch (error) {
+      console.error("fetchProductCollections error", error);
+      setProductsWithCollections([]);
+    } finally {
+      setCollectionsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!productIds.length) {
+      setProductsWithCollections([]);
+      return;
+    }
+
+    fetchProductCollections(productIds);
+  }, [productIds.join(",")]);
 
   async function fetchGwp() {
     const query = `
@@ -57,6 +111,31 @@ function DebugExtension() {
                             title
                             availableForSale
                           }
+                        }
+                      }
+                      ... on Collection {
+                        id
+                        title
+                        handle
+                      }
+                    }
+                    references(first: 10) {
+                      nodes {
+                        ... on Product {
+                          id
+                          title
+                          variants(first: 50) {
+                            nodes {
+                              id
+                              title
+                              availableForSale
+                            }
+                          }
+                        }
+                        ... on Collection {
+                          id
+                          title
+                          handle
                         }
                       }
                     }
@@ -100,7 +179,7 @@ function DebugExtension() {
       conditionTitle: fields.condition_title,
       currencyCode: fields.currency_code,
       thresholdAmount: fields.threshold_amount,
-      // collectionOnly: fields.collection_only,
+      collectionOnly: fields.collection_only === "true",
       collectionQuantity: fields.collection_quantity,
       productQuantity: fields.product_quantity,
       giftProduct: getReferenceByKey(metaobject.fields, "gift_product"),
@@ -114,7 +193,8 @@ function DebugExtension() {
   }
 
   function getReferenceByKey(fields, key) {
-    return fields.find((f) => f.key === key)?.reference || null;
+    const field = fields.find((f) => f.key === key);
+    return field?.reference || field?.references?.nodes?.[0] || null;
   }
 
   function isWithinCampaignPeriod(startDatetime, endDatetime) {
@@ -135,27 +215,116 @@ function DebugExtension() {
     ? isWithinCampaignPeriod(gwp.startDatetime, gwp.endDatetime)
     : false;
 
-  // 첫 번째 코드의 eligibleCondition 로직과 동일하게
+
+  const conditionDebugRows = useMemo(() => {
+    return conditions.map((condition) => {
+      const matchedProductQty = cartLines
+        .filter((line) => line?.merchandise?.product?.id === condition.product?.id)
+        .reduce((sum, line) => sum + Number(line.quantity || 0), 0);
+
+      const collectionLines = cartLines.filter((line) => {
+        const productId = line?.merchandise?.product?.id;
+        if (!productId) return false;
+
+        const product = productsWithCollections.find((p) => p.id === productId);
+
+        return product?.collections?.nodes?.some(
+          (collection) => collection.id === condition.collection?.id
+        );
+      });
+
+      const matchedCollectionQty = collectionLines.reduce((sum, line) => {
+        return sum + Number(line.quantity || 0);
+      }, 0);
+
+      const matchedCollectionAmount = collectionLines.reduce((sum, line) => {
+        return sum + Number(line?.cost?.totalAmount?.amount || 0);
+      }, 0);
+
+      const amountOk =
+        !conditionTypes.includes("amount") ||
+        (
+          condition.currencyCode === currencyCode &&
+          (
+            condition.collectionOnly ||
+            totalAmount >= Number(condition.thresholdAmount || 0)
+          )
+        );
+
+      const productOk =
+        !conditionTypes.includes("product") ||
+        matchedProductQty >= Number(condition.productQuantity || 1);
+
+      const collectionOk =
+        !conditionTypes.includes("collection") ||
+        (
+          matchedCollectionQty >= Number(condition.collectionQuantity || 1) &&
+          (
+            !condition.collectionOnly ||
+            matchedCollectionAmount >= Number(condition.thresholdAmount || 0)
+          )
+        );
+
+      const matched = amountOk && productOk && collectionOk;
+
+      let sortScore = 0;
+
+      if (conditionTypes.includes("amount")) {
+        sortScore = Number(condition.thresholdAmount || 0);
+      } else if (conditionTypes.includes("product")) {
+        sortScore = Number(condition.productQuantity || 1);
+      } else if (conditionTypes.includes("collection")) {
+        sortScore = Number(condition.collectionQuantity || 1);
+      }
+
+      return {
+        ...condition,
+        matchedProductQty,
+        matchedCollectionQty,
+        matchedCollectionAmount,
+        amountOk,
+        productOk,
+        collectionOk,
+        matched,
+        sortScore,
+      };
+    });
+  }, [
+    conditions,
+    conditionTypes,
+    cartLines,
+    totalAmount,
+    currencyCode,
+    productsWithCollections,
+  ]);
+
   const eligibleCondition = useMemo(() => {
     if (!gwp || !campaignActive) return null;
-    return conditions
-      .filter((condition) => {
-        const amountOk =
-          !conditionTypes.includes("amount") ||
-          (condition.currencyCode === currencyCode &&
-            totalAmount >= Number(condition.thresholdAmount || 0));
 
-        const productOk =
-          !conditionTypes.includes("product") ||
-          cartLines
-            .filter((line) => line?.merchandise?.product?.id === condition.product?.id)
-            .reduce((sum, line) => sum + line.quantity, 0) >=
-            Number(condition.productQuantity || 1);
+    return (
+      conditionDebugRows
+        .filter((condition) => condition.matched)
+        .sort((a, b) => {
+          if (conditionTypes.includes("amount")) {
+            const amountDiff =
+              Number(b.thresholdAmount || 0) - Number(a.thresholdAmount || 0);
 
-        return amountOk && productOk;
-      })
-      .sort((a, b) => Number(b.thresholdAmount || 0) - Number(a.thresholdAmount || 0))[0] || null;
-  }, [gwp, campaignActive, conditions, conditionTypes, totalAmount, currencyCode, cartLines]);
+            if (amountDiff !== 0) return amountDiff;
+            return 0;
+          }
+
+          if (conditionTypes.includes("product")) {
+            return Number(b.productQuantity || 1) - Number(a.productQuantity || 1);
+          }
+
+          if (conditionTypes.includes("collection")) {
+            return Number(b.collectionQuantity || 1) - Number(a.collectionQuantity || 1);
+          }
+
+          return 0;
+        })[0] || null
+    );
+  }, [gwp, campaignActive, conditionDebugRows, conditionTypes]);
 
   const targetProductId = eligibleCondition?.giftProduct?.id || null;
 
@@ -176,7 +345,7 @@ function DebugExtension() {
   // 삭제가 필요한데 권한이 막혀있는지
   const removeBlockedByPermission = linesToRemove.length > 0 && !canRemove;
 
-  if (loading) {
+  if (loading || collectionsLoading) {
     return (
       <s-box background="subdued" borderRadius="base" borderWidth="base" padding="base">
         <s-text>🛠 GWP Debug loading...</s-text>
@@ -185,7 +354,7 @@ function DebugExtension() {
   }  
 
   return (
-    <s-box background="subdued" borderRadius="base" borderWidth="base" padding="base">
+    <s-box background="subdued" borderRadius="base" borderWidth="base" padding="base" inlineSize="fill">
       <s-stack gap="small-100">
 
         <s-text size="medium" emphasis="bold">🛠 GWP Debug</s-text>
@@ -201,15 +370,36 @@ function DebugExtension() {
         <s-text emphasis="bold">── Conditions ──</s-text>
         <s-text>conditionTypes: {JSON.stringify(conditionTypes)}</s-text>
         <s-text>totalAmount: {totalAmount} {currencyCode}</s-text>
-        {conditions.map((c, i) => (
+        {conditionDebugRows.map((c, i) => (
           <s-text key={c.id}>
-            [{i}] {c.conditionTitle || c.id} | threshold: {c.thresholdAmount} {c.currencyCode} | gift: {c.giftProduct?.title || "none"}
+            [{i}] {c.conditionTitle || c.id}
+            {" | matched: "}{String(c.matched)}
+            {" | amountOk: "}{String(c.amountOk)}
+            {" | productOk: "}{String(c.productOk)}
+            {" | productQty: "}{c.matchedProductQty}/{c.productQuantity || 1}
+            {" | collectionOk: "}{String(c.collectionOk)}
+            {" | collectionQty: "}{c.matchedCollectionQty}/{c.collectionQuantity || 1}
+            {" | collectionAmount: "}{c.matchedCollectionAmount}
+            {" | collectionOnly: "}{String(c.collectionOnly)}
+            {" | currency: "}{c.currencyCode}
+            {" | currentCurrency: "}{currencyCode}
+            {" | needAmount: "}{c.thresholdAmount}
+            {" | currentCollectionAmount: "}{c.matchedCollectionAmount}
+            {" | threshold: "}{c.thresholdAmount || "-"} {c.currencyCode || ""}
+            {" | sortScore: "}{c.sortScore}
+            {" | gift: "}{c.giftProduct?.title || "none"}
           </s-text>
         ))}
         <s-text>
           eligibleCondition: {eligibleCondition
             ? `${eligibleCondition.conditionTitle || eligibleCondition.id} → ${eligibleCondition.giftProduct?.title}`
             : "none"}
+        </s-text>
+        <s-text>
+          targetProduct: {targetProductId || "none"}
+        </s-text>
+        <s-text>
+          currency: {currencyCode}
         </s-text>
 
         {/* 권한 */}

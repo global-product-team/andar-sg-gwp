@@ -34,11 +34,17 @@ function Extension() {
   // const [debugInfo, setDebugInfo] = useState("");
 
   const totalAmount = useMemo(() => {
-    return cartLines.reduce((sum, line) => {
-      if (line?.merchandise?.product?.id === EGIFT_PRODUCT_ID) return sum;
-      return sum + Number(line?.cost?.totalAmount?.amount || 0);
+    // eGift 상품은 여전히 조건 금액에서 제외
+    const egiftAmount = cartLines.reduce((sum, line) => {
+      if (line?.merchandise?.product?.id === EGIFT_PRODUCT_ID) {
+        return sum + Number(line?.cost?.totalAmount?.amount || 0);
+      }
+      return sum;
     }, 0);
-  }, [cartLines]);
+
+    // 배송비 + 할인 반영된 최종 결제 총액 - eGift 금액
+    return Number(total?.amount || 0) - egiftAmount;
+  }, [cartLines, total]);
   const currencyCode = total?.currencyCode;
 
   const productIds = useMemo(() => {
@@ -80,12 +86,13 @@ function Extension() {
   // ── 조건 평가 함수 ──────────────────────────────────────────
 
   function isAmountConditionMatched(condition) {
+    if (!conditionTypes.includes("amount")) return true;
+
+    if (condition.currencyCode !== currencyCode) return false;
+
     if (condition.collectionOnly) return true;
 
-    return (
-      condition.currencyCode === currencyCode &&
-      totalAmount >= Number(condition.thresholdAmount || 0)
-    );
+    return totalAmount >= Number(condition.thresholdAmount || 0);
   }
 
   function isProductConditionMatched(condition) {
@@ -101,41 +108,37 @@ function Extension() {
   function isCollectionConditionMatched(condition) {
     if (!condition.collection?.id) return false;
 
-     // collection_only가 true면 해당 컬렉션 상품 금액 합산으로 체크
+    const collectionLines = cartLines.filter((line) => {
+      const productId = line?.merchandise?.product?.id;
+
+      if (isGiftProduct(productId)) return false;
+      if (productId === EGIFT_PRODUCT_ID) return false;
+
+      const product = productsWithCollections.find((p) => p.id === productId);
+      return product?.collections?.nodes?.some(
+        (collection) => collection.id === condition.collection.id
+      );
+    });
+
+    const collectionQuantity = collectionLines.reduce((sum, line) => {
+      return sum + Number(line.quantity || 0);
+    }, 0);
+
+    if (collectionQuantity < Number(condition.collectionQuantity || 1)) {
+      return false;
+    }
+
     if (condition.collectionOnly) {
-      const collectionAmount = cartLines.reduce((sum, line) => {
-        const productId = line?.merchandise?.product?.id;
-        if (isGiftProduct(productId)) return sum;
-        if (productId === EGIFT_PRODUCT_ID) return sum; // ← 추가
+      if (condition.currencyCode !== currencyCode) return false;
 
-        const product = productsWithCollections.find((p) => p.id === productId);
-        const hasCollection = product?.collections?.nodes?.some(
-          (collection) => collection.id === condition.collection.id
-        );
-        if (!hasCollection) return sum;
-
-        const linePrice = Number(line?.cost?.totalAmount?.amount || 0);
-        return sum + linePrice;
+      const collectionAmount = collectionLines.reduce((sum, line) => {
+        return sum + Number(line?.cost?.totalAmount?.amount || 0);
       }, 0);
 
       return collectionAmount >= Number(condition.thresholdAmount || 0);
     }
 
-    const collectionQuantity = cartLines.reduce((sum, line) => {
-      const productId = line?.merchandise?.product?.id;
-      const quantity = Number(line?.quantity || 0);
-
-      if (isGiftProduct(productId)) return sum;
-
-      const product = productsWithCollections.find((p) => p.id === productId);
-      const hasCollection = product?.collections?.nodes?.some(
-        (collection) => collection.id === condition.collection.id
-      );
-
-      return hasCollection ? sum + quantity : sum;
-    }, 0);
-
-    return collectionQuantity >= Number(condition.collectionQuantity || 1);
+    return true;
   }
 
   function isConditionMatched(condition) {
@@ -165,11 +168,54 @@ function Extension() {
 
     return (
       conditions
+        // Validation과 동일하게 현재 통화만 후보로 사용
+        .filter((condition) => {
+          if (conditionTypes.includes("amount")) {
+            return condition.currencyCode === currencyCode;
+          }
+          return true;
+        })
         .filter(isConditionMatched)
-        .sort((a, b) => Number(b.thresholdAmount || 0) - Number(a.thresholdAmount || 0))[0] ||
-      null
+        .sort((a, b) => {
+          if (conditionTypes.includes("amount")) {
+            const amountDiff =
+              Number(b.thresholdAmount || 0) -
+              Number(a.thresholdAmount || 0);
+
+            if (amountDiff !== 0) return amountDiff;
+
+            // 금액이 같으면 메타오브젝트 순서 유지
+            return 0;
+          }
+
+          if (conditionTypes.includes("product")) {
+            return (
+              Number(b.productQuantity || 1) -
+              Number(a.productQuantity || 1)
+            );
+          }
+
+          if (conditionTypes.includes("collection")) {
+            return (
+              Number(b.collectionQuantity || 1) -
+              Number(a.collectionQuantity || 1)
+            );
+          }
+
+          return 0;
+        })[0] || null
     );
-  }, [gwp, conditions, conditionTypes, totalAmount, currencyCode, cartLines, productsWithCollections, collectionsLoading, giftProductIds]);
+  }, [
+    gwp,
+    conditions,
+    conditionTypes,
+    totalAmount,
+    currencyCode,
+    cartLines,
+    productsWithCollections,
+    collectionsLoading,
+    giftProductIds,
+  ]);
 
   const targetProduct = eligibleCondition?.giftProduct || null;
   const targetProductId = targetProduct?.id || null;
@@ -184,12 +230,10 @@ function Extension() {
     return firstAvailableVariant?.id || null;
   }, [targetProduct]);
 
-  const targetProductLine = getCartLineByProductId(targetProductId);
-
-  function getCartLineByProductId(productId) {
-    if (!productId) return null;
-    return cartLines.find((line) => line?.merchandise?.product?.id === productId);
-  }
+  const targetGiftLine = cartLines.find((line) => {
+    const productId = line?.merchandise?.product?.id;
+    return productId === targetProductId && isGiftProduct(productId);
+  });
 
   function isGiftProduct(productId) {
     return giftProductIds.includes(productId);
@@ -243,7 +287,7 @@ function Extension() {
     }
 
     syncGiftTier();
-  }, [cartLines, giftProductIds, targetProductId, instructions, loading]);
+  }, [cartLines, giftProductIds, targetProductId, instructions, loading, collectionsLoading]);
 
   // gift 수량 1로 고정
   useEffect(() => {
@@ -553,7 +597,7 @@ function Extension() {
 
   if (!eligibleCondition) return null;
   if (!targetProduct) return null;
-  if (targetProductLine) return null;
+  if (targetGiftLine) return null;
 
   const variants = targetProduct.variants.nodes;
   const defaultVariant =

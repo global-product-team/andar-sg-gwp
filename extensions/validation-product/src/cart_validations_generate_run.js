@@ -11,17 +11,24 @@ const EGIFT_PRODUCT_ID = "gid://shopify/Product/9726266376506";
 const GWP_CONDITIONS = [
   {
     currencyCode: "SGD",
-    thresholdAmount: 100,
-    productId: "gid://shopify/Product/XXXXXXXXX",
-    productQuantity: 2,
-    giftProductId: "gid://shopify/Product/XXXXXXXXX",
+    thresholdAmount: 300,
+    productId: "gid://shopify/Product/9969896194362",
+    productQuantity: 1,
+    giftProductId: "gid://shopify/Product/9586465866042",
   },
   {
     currencyCode: "MYR",
-    thresholdAmount: 300,
-    productId: "gid://shopify/Product/XXXXXXXXX",
+    thresholdAmount: 400,
+    productId: "gid://shopify/Product/9921523351866",
     productQuantity: 2,
-    giftProductId: "gid://shopify/Product/XXXXXXXXX",
+    giftProductId: "gid://shopify/Product/10143139397946",
+  },
+  {
+    currencyCode: "MYR",
+    thresholdAmount: 500,
+    productId: "gid://shopify/Product/9921523351866",
+    productQuantity: 3,
+    giftProductId: "gid://shopify/Product/9969896358202",
   },
 ];
 
@@ -35,15 +42,15 @@ export function cartValidationsGenerateRun(input) {
     return { operations: [{ validationAdd: { errors: [] } }] };
   }
 
-  // 테스트 고객만 validation 동작
-  const tagResults = input?.cart?.buyerIdentity?.customer?.hasTags ?? [];
-  const isTestCustomer = tagResults.some(
-    (tag) => tag?.tag === "gwp-test" && tag?.hasTag === true
-  );
+  // // 테스트 고객만 validation 동작
+  // const tagResults = input?.cart?.buyerIdentity?.customer?.hasTags ?? [];
+  // const isTestCustomer = tagResults.some(
+  //   (tag) => tag?.tag === "gwp-test" && tag?.hasTag === true
+  // );
 
-  if (!isTestCustomer) {
-    return { operations: [{ validationAdd: { errors: [] } }] };
-  }
+  // if (!isTestCustomer) {
+  //   return { operations: [{ validationAdd: { errors: [] } }] };
+  // }
 
   // ── 메타오브젝트에서 conditionTypes, 캠페인 기간 읽기 ────────
 
@@ -69,21 +76,43 @@ export function cartValidationsGenerateRun(input) {
 
   const currencyCode = input?.cart?.cost?.totalAmount?.currencyCode;
   const cartLines = input?.cart?.lines ?? [];
-  const totalAmount = cartLines.reduce((sum, line) => {
+  const cartTotalAmount = Number(input?.cart?.cost?.totalAmount?.amount || 0);
+
+  const eGiftAmount = cartLines.reduce((sum, line) => {
     if (line?.merchandise?.__typename !== "ProductVariant") return sum;
-    if (line?.merchandise?.product?.id === EGIFT_PRODUCT_ID) return sum; // E-Gift 제외
+    if (line?.merchandise?.product?.id !== EGIFT_PRODUCT_ID) return sum;
+
     return sum + Number(line?.cost?.totalAmount?.amount || 0);
   }, 0);
 
+  const totalAmount = cartTotalAmount - eGiftAmount;
   // ── eligible condition 찾기 ──────────────────────────────
 
-  const sortedConditions = [...GWP_CONDITIONS]
-    .filter((c) => c.currencyCode === currencyCode)
-    .sort((a, b) => {
-      const amountDiff = (b.thresholdAmount || 0) - (a.thresholdAmount || 0);
+ const sortedConditions = [...GWP_CONDITIONS]
+  .filter((condition) => {
+    if (conditionTypes.includes("amount")) {
+      return condition.currencyCode === currencyCode;
+    }
+
+    return true;
+  })
+  .sort((a, b) => {
+    if (conditionTypes.includes("amount")) {
+      const amountDiff =
+        Number(b.thresholdAmount || 0) -
+        Number(a.thresholdAmount || 0);
+
       if (amountDiff !== 0) return amountDiff;
-      return (b.productQuantity || 0) - (a.productQuantity || 0);
-    });
+    }
+
+    const productDiff =
+      Number(b.productQuantity || 1) -
+      Number(a.productQuantity || 1);
+
+    if (productDiff !== 0) return productDiff;
+
+    return 0;
+  });
 
   const eligibleCondition = sortedConditions.find((condition) => {
     // ── amount 조건 ──────────────────────────────────────

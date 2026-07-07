@@ -27,15 +27,15 @@ export function cartValidationsGenerateRun(input) {
     return { operations: [{ validationAdd: { errors: [] } }] };
   }
 
-  // 테스트 고객만 validation 동작
-  const tagResults = input?.cart?.buyerIdentity?.customer?.hasTags ?? [];
-  const isTestCustomer = tagResults.some(
-    (tag) => tag?.tag === "gwp-test" && tag?.hasTag === true
-  );
+  // // 테스트 고객만 validation 동작
+  // const tagResults = input?.cart?.buyerIdentity?.customer?.hasTags ?? [];
+  // const isTestCustomer = tagResults.some(
+  //   (tag) => tag?.tag === "gwp-test" && tag?.hasTag === true
+  // );
 
-  if (!isTestCustomer) {
-    return { operations: [{ validationAdd: { errors: [] } }] };
-  }
+  // if (!isTestCustomer) {
+  //   return { operations: [{ validationAdd: { errors: [] } }] };
+  // }
 
   // ── 메타오브젝트에서 conditionTypes, 캠페인 기간 읽기 ────────
 
@@ -62,11 +62,16 @@ export function cartValidationsGenerateRun(input) {
 
   const currencyCode = input?.cart?.cost?.totalAmount?.currencyCode;
   const cartLines = input?.cart?.lines ?? [];
-  const totalAmount = cartLines.reduce((sum, line) => {
+  const cartTotalAmount = Number(input?.cart?.cost?.totalAmount?.amount || 0);
+
+  const eGiftAmount = cartLines.reduce((sum, line) => {
     if (line?.merchandise?.__typename !== "ProductVariant") return sum;
-    if (line?.merchandise?.product?.id === EGIFT_PRODUCT_ID) return sum; // E-Gift 제외
+    if (line?.merchandise?.product?.id !== EGIFT_PRODUCT_ID) return sum;
+
     return sum + Number(line?.cost?.totalAmount?.amount || 0);
   }, 0);
+
+  const totalAmount = cartTotalAmount - eGiftAmount;
 
   const cartProductIds = cartLines
     .map((line) => {
