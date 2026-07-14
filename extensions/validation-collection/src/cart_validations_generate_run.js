@@ -11,27 +11,27 @@ const EGIFT_PRODUCT_ID = "gid://shopify/Product/9726266376506";
 
 const GWP_CONDITIONS = [
   { //women bottom
-    // currencyCode: "SGD",
-    // thresholdAmount: 300,
+    currencyCode: "SGD",
+    thresholdAmount: 500,
     collectionId: "gid://shopify/Collection/447626903866",
-    // collectionOnly: false,
+    collectionOnly: true,
     collectionQuantity: 2,
     giftProductId: "gid://shopify/Product/10047674646842",
   },    
   {//women bottom
-    // currencyCode: "SGD",
-    // thresholdAmount: 300,
+    currencyCode: "SGD",
+    thresholdAmount: 700,
     collectionId: "gid://shopify/Collection/447626903866",
-    // collectionOnly: true,
+    collectionOnly: false,
     collectionQuantity: 3,
     giftProductId: "gid://shopify/Product/10143139397946",
   },
   {//women top
-    // currencyCode: "MYR",
-    // thresholdAmount: 900,
+    currencyCode: "MYR",
+    thresholdAmount: 1200,
     collectionId: "gid://shopify/Collection/447713902906",
-    // collectionOnly: false,
-    collectionQuantity: 4,
+    collectionOnly: false,
+    collectionQuantity: 1,
     giftProductId: "gid://shopify/Product/9586465866042",
   },
 ];
@@ -93,6 +93,18 @@ export function cartValidationsGenerateRun(input) {
 
   const totalAmount = cartTotalAmount - eGiftAmount;
 
+  const originalCartAmount = cartLines.reduce((sum, line) => {
+    if (line?.merchandise?.__typename !== "ProductVariant") return sum;
+    if (line?.merchandise?.product?.id === EGIFT_PRODUCT_ID) return sum;
+
+    return sum + Number(line?.cost?.totalAmount?.amount || 0);
+  }, 0);
+
+  const discountRatio =
+    originalCartAmount > 0
+      ? Math.min(totalAmount / originalCartAmount, 1)
+      : 1;
+
   // ── eligible condition 찾기 ──────────────────────────────
 
   const sortedConditions = [...GWP_CONDITIONS]
@@ -140,9 +152,12 @@ export function cartValidationsGenerateRun(input) {
       }
 
       if (condition.collectionOnly) {
-        const collectionAmount = collectionLines.reduce((sum, line) => {
+        const originalCollectionAmount = collectionLines.reduce((sum, line) => {
           return sum + Number(line?.cost?.totalAmount?.amount || 0);
         }, 0);
+
+        const collectionAmount =
+          originalCollectionAmount * discountRatio;
 
         return collectionAmount >= (condition.thresholdAmount || 0);
       }
